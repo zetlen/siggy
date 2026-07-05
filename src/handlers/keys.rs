@@ -820,11 +820,16 @@ pub fn handle_global_key(app: &mut App, modifiers: KeyModifiers, code: KeyCode) 
             }
             true
         }
-        Some(KeyAction::NextConversation) if !app.is_overlay(OverlayKind::Autocomplete) => {
+        // Conversation switching is suppressed whenever an overlay is open, so
+        // Tab/BackTab reach the overlay's own handler (e.g. emoji-picker category
+        // cycling) instead of switching conversations behind the modal. Without
+        // this guard the global binding wins, since globals are dispatched before
+        // overlay keys in the main loop.
+        Some(KeyAction::NextConversation) if app.active_overlay().is_none() => {
             app.next_conversation();
             true
         }
-        Some(KeyAction::PrevConversation) => {
+        Some(KeyAction::PrevConversation) if app.active_overlay().is_none() => {
             app.prev_conversation();
             true
         }

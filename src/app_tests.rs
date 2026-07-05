@@ -3890,6 +3890,54 @@ fn emoji_picker_esc_closes_overlay_input_source(mut app: App) {
 }
 
 #[rstest]
+fn emoji_picker_tab_cycles_categories_not_conversations(mut app: App) {
+    // Repro: with the emoji picker open, Tab/BackTab must cycle the picker's
+    // categories, not switch conversations behind it. Global keys are
+    // dispatched before overlay keys and Tab -> NextConversation is a Global
+    // binding, so without an overlay guard the picker never sees Tab.
+    app.store
+        .get_or_create_conversation("+1", "Alice", false, &app.db);
+    app.store
+        .get_or_create_conversation("+2", "Bob", false, &app.db);
+    app.active_conversation = Some("+1".to_string());
+
+    app.emoji_picker
+        .open(crate::domain::EmojiPickerSource::Input, None);
+    app.open_overlay(OverlayKind::EmojiPicker);
+    let cat_before = app.emoji_picker.category_index;
+
+    // Mirror the main-loop dispatch: global first, overlay only if not consumed.
+    let consumed = app.handle_global_key(KeyModifiers::NONE, KeyCode::Tab);
+    if !consumed {
+        app.handle_overlay_key(KeyCode::Tab);
+    }
+
+    assert!(
+        !consumed,
+        "Tab must not be consumed as global NextConversation while an overlay is open"
+    );
+    assert_eq!(
+        app.active_conversation.as_deref(),
+        Some("+1"),
+        "Tab must not switch conversations while the emoji picker is open"
+    );
+    assert_ne!(
+        app.emoji_picker.category_index, cat_before,
+        "Tab should advance the emoji picker category"
+    );
+
+    // BackTab (Shift-Tab) must likewise reach the picker, not PrevConversation.
+    let cat_mid = app.emoji_picker.category_index;
+    let consumed = app.handle_global_key(KeyModifiers::SHIFT, KeyCode::BackTab);
+    if !consumed {
+        app.handle_overlay_key(KeyCode::BackTab);
+    }
+    assert!(!consumed, "BackTab must not be consumed as global PrevConversation");
+    assert_eq!(app.active_conversation.as_deref(), Some("+1"));
+    assert_ne!(app.emoji_picker.category_index, cat_mid);
+}
+
+#[rstest]
 fn autocomplete_esc_closes_overlay(mut app: App) {
     // Regression guard for PR #346: pre-fix, AutocompleteState::clear()
     // no longer touched visibility, so Esc cleared candidates but left
