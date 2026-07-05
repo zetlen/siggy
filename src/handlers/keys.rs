@@ -811,6 +811,19 @@ pub fn handle_global_key(app: &mut App, modifiers: KeyModifiers, code: KeyCode) 
         app.quit_confirm = false;
         app.update_status();
     }
+    // Overlay-first dispatch: while an overlay is active it owns keyboard input.
+    // Only the always-global allowlist (Quit, Lock) may fire globally; every
+    // other global binding steps aside for the overlay's own handler. Plain and
+    // Shift-only keys fall through (return false) so e.g. Tab/Shift-Tab reach the
+    // emoji picker; Ctrl/Alt-modified keys are swallowed (return true) so their
+    // bare KeyCode can't be misread as overlay input (e.g. Ctrl-P must not land
+    // as a literal 'p'). This replaces the scattered per-action / per-overlay
+    // guards. See docs/overlay-input-refactor.md.
+    if app.active_overlay().is_some()
+        && !matches!(action, Some(KeyAction::Quit) | Some(KeyAction::Lock))
+    {
+        return modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+    }
     match action {
         Some(KeyAction::Quit) => {
             if app.input.buffer.is_empty() || app.quit_confirm {
@@ -820,7 +833,9 @@ pub fn handle_global_key(app: &mut App, modifiers: KeyModifiers, code: KeyCode) 
             }
             true
         }
-        Some(KeyAction::NextConversation) if !app.is_overlay(OverlayKind::Autocomplete) => {
+        // No overlay guards needed here: when an overlay is open, dispatch never
+        // reaches this match (see the overlay-first block above).
+        Some(KeyAction::NextConversation) => {
             app.next_conversation();
             true
         }
@@ -932,7 +947,8 @@ pub fn handle_overlay_key(app: &mut App, code: KeyCode) -> (bool, Option<SendReq
         OverlayKind::EmojiPicker => match app.emoji_picker.handle_key(code) {
             EmojiPickerAction::Select(emoji) => {
                 let source = app.emoji_picker.source;
-                app.emoji_picker.close();
+                // close_overlay() resets picker state and clears current_overlay.
+                app.close_overlay();
                 match source {
                     EmojiPickerSource::Input => {
                         app.input.buffer.insert_str(app.input.cursor, &emoji);
@@ -947,7 +963,8 @@ pub fn handle_overlay_key(app: &mut App, code: KeyCode) -> (bool, Option<SendReq
             }
             EmojiPickerAction::Close => {
                 let was_reaction = app.emoji_picker.source == EmojiPickerSource::Reaction;
-                app.emoji_picker.close();
+                // close_overlay() resets picker state and clears current_overlay.
+                app.close_overlay();
                 if was_reaction {
                     app.open_overlay(OverlayKind::ReactionPicker);
                 }

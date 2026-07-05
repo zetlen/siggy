@@ -2696,8 +2696,16 @@ impl App {
         self.current_overlay = Some(kind);
     }
 
-    /// Clear `current_overlay`.
+    /// Close the active overlay. This is the single authority for dismissing an
+    /// overlay: it resets the closing overlay's domain state *and* clears
+    /// `current_overlay`, so the two can never desync (the bug class where a
+    /// handler reset one but not the other, trapping input). Overlays that carry
+    /// resettable state are handled here; migrate the rest as they are touched.
+    /// See docs/overlay-input-refactor.md.
     pub fn close_overlay(&mut self) {
+        if self.current_overlay == Some(OverlayKind::EmojiPicker) {
+            self.emoji_picker.close();
+        }
         self.current_overlay = None;
     }
 

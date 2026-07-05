@@ -3868,6 +3868,157 @@ fn update_status_does_not_clobber_active_app_overlay(mut app: App) {
     );
 }
 
+// --- Overlay-input dispatch refactor regression tests ---
+//
+// These lock in the overlay-first dispatch + single-close-authority refactor.
+// See docs/overlay-input-refactor.md. Each maps to a row in that doc's matrix.
+
+#[rstest]
+fn emoji_picker_esc_closes_overlay_input_source(mut app: App) {
+    // B1: Esc on a composer-opened picker must dismiss the overlay, not just
+    // reset picker state. close_overlay() is now the single authority.
+    app.emoji_picker
+        .open(crate::domain::EmojiPickerSource::Input, None);
+    app.open_overlay(OverlayKind::EmojiPicker);
+
+    let (handled, req) = app.handle_overlay_key(KeyCode::Esc);
+
+    assert!(handled);
+    assert!(req.is_none());
+    assert!(
+        !app.is_overlay(OverlayKind::EmojiPicker),
+        "Esc must close the emoji picker opened from the composer"
+    );
+}
+
+#[rstest]
+fn emoji_picker_select_closes_overlay_input_source(mut app: App) {
+    // B1 (Select path): picking an emoji from the composer must also close the
+    // overlay, not leave it trapping input.
+    app.emoji_picker
+        .open(crate::domain::EmojiPickerSource::Input, None);
+    app.open_overlay(OverlayKind::EmojiPicker);
+
+    // Enter selects the current emoji.
+    let _ = app.handle_overlay_key(KeyCode::Enter);
+
+    assert!(
+        !app.is_overlay(OverlayKind::EmojiPicker),
+        "selecting an emoji must close the picker"
+    );
+    assert!(
+        !app.input.buffer.is_empty(),
+        "selected emoji should be inserted into the composer"
+    );
+}
+
+#[rstest]
+fn emoji_picker_tab_cycles_categories_not_conversations(mut app: App) {
+    // A1: Tab/BackTab must reach the picker (category cycling), not fire the
+    // global Next/PrevConversation binding behind the overlay.
+    app.store
+        .get_or_create_conversation("+1", "Alice", false, &app.db);
+    app.store
+        .get_or_create_conversation("+2", "Bob", false, &app.db);
+    app.active_conversation = Some("+1".to_string());
+    app.emoji_picker
+        .open(crate::domain::EmojiPickerSource::Input, None);
+    app.open_overlay(OverlayKind::EmojiPicker);
+    let cat_before = app.emoji_picker.category_index;
+
+    // Mirror the main-loop dispatch: global first, overlay only if unconsumed.
+    if !app.handle_global_key(KeyModifiers::NONE, KeyCode::Tab) {
+        app.handle_overlay_key(KeyCode::Tab);
+    }
+    assert_eq!(app.active_conversation.as_deref(), Some("+1"));
+    assert_ne!(app.emoji_picker.category_index, cat_before);
+
+    let cat_mid = app.emoji_picker.category_index;
+    if !app.handle_global_key(KeyModifiers::SHIFT, KeyCode::BackTab) {
+        app.handle_overlay_key(KeyCode::BackTab);
+    }
+    assert_eq!(app.active_conversation.as_deref(), Some("+1"));
+    assert_ne!(app.emoji_picker.category_index, cat_mid);
+}
+
+#[rstest]
+fn pageup_does_not_scroll_chat_behind_overlay(mut app: App) {
+    // A2: PageUp is a global chat-scroll binding; it must not scroll the chat
+    // behind an open overlay.
+    app.emoji_picker
+        .open(crate::domain::EmojiPickerSource::Input, None);
+    app.open_overlay(OverlayKind::EmojiPicker);
+    let before = app.scroll.offset;
+    if !app.handle_global_key(KeyModifiers::NONE, KeyCode::PageUp) {
+        app.handle_overlay_key(KeyCode::PageUp);
+    }
+    assert_eq!(
+        app.scroll.offset, before,
+        "PageUp must not scroll the chat behind an open overlay"
+    );
+}
+
+#[rstest]
+fn ctrl_p_does_not_clobber_open_overlay(mut app: App) {
+    // A3: Ctrl-P (CommandPalette) must not clobber an open overlay. As a
+    // Ctrl-modified key it is swallowed rather than reaching the overlay.
+    app.emoji_picker
+        .open(crate::domain::EmojiPickerSource::Input, None);
+    app.open_overlay(OverlayKind::EmojiPicker);
+    app.handle_global_key(KeyModifiers::CONTROL, KeyCode::Char('p'));
+    assert_eq!(
+        app.active_overlay(),
+        Some(OverlayKind::EmojiPicker),
+        "Ctrl-P must not replace an open overlay with the command palette"
+    );
+    assert!(
+        app.emoji_picker.filter.is_empty(),
+        "Ctrl-P must be swallowed, not typed as a literal 'p' into the filter"
+    );
+}
+
+#[rstest]
+fn resize_sidebar_suppressed_while_overlay_open(mut app: App) {
+    // A4: Ctrl-Left/Right (ResizeSidebar) must not resize behind an open overlay.
+    app.emoji_picker
+        .open(crate::domain::EmojiPickerSource::Input, None);
+    app.open_overlay(OverlayKind::EmojiPicker);
+    let before = app.sidebar_width;
+    app.handle_global_key(KeyModifiers::CONTROL, KeyCode::Left);
+    assert_eq!(
+        app.sidebar_width, before,
+        "sidebar must not resize behind an open overlay"
+    );
+}
+
+#[rstest]
+fn sidebar_search_does_not_clobber_open_overlay(mut app: App) {
+    // A5: Minimal profile binds Ctrl-S -> SidebarSearch globally; it must not
+    // clobber an open overlay (same class as A3, different action/profile).
+    app.keybindings = crate::keybindings::minimal_profile();
+    app.emoji_picker
+        .open(crate::domain::EmojiPickerSource::Input, None);
+    app.open_overlay(OverlayKind::EmojiPicker);
+    app.handle_global_key(KeyModifiers::CONTROL, KeyCode::Char('s'));
+    assert_eq!(
+        app.active_overlay(),
+        Some(OverlayKind::EmojiPicker),
+        "Ctrl-S (SidebarSearch) must not clobber an open overlay"
+    );
+}
+
+#[rstest]
+fn quit_still_fires_over_open_overlay(mut app: App) {
+    // Allowlist guard: the always-global keys must still work with an overlay up.
+    app.emoji_picker
+        .open(crate::domain::EmojiPickerSource::Input, None);
+    app.open_overlay(OverlayKind::EmojiPicker);
+    // Empty composer => Ctrl-C quits immediately.
+    let consumed = app.handle_global_key(KeyModifiers::CONTROL, KeyCode::Char('c'));
+    assert!(consumed, "Ctrl-C must be handled globally even over an overlay");
+    assert!(app.should_quit, "Ctrl-C must quit even with an overlay open");
+}
+
 #[rstest]
 fn autocomplete_esc_closes_overlay(mut app: App) {
     // Regression guard for PR #346: pre-fix, AutocompleteState::clear()
