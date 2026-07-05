@@ -3937,6 +3937,81 @@ fn emoji_picker_tab_cycles_categories_not_conversations(mut app: App) {
     assert_ne!(app.emoji_picker.category_index, cat_mid);
 }
 
+// --- Overlay-input dispatch regression targets (see docs/overlay-input-refactor.md) ---
+//
+// These assert the DESIRED post-refactor behavior: while an overlay is open,
+// global keys other than Quit/Lock must not act behind it. They currently FAIL
+// (globals are dispatched before overlays), so they are #[ignore]d until the
+// "overlay-first dispatch" refactor lands. Run them with
+// `cargo test --bin siggy -- --ignored` to see the red targets; remove the
+// #[ignore] line from each as it is fixed.
+
+#[rstest]
+#[ignore = "A2: overlay-first dispatch not yet implemented (docs/overlay-input-refactor.md)"]
+fn pageup_does_not_scroll_chat_behind_overlay(mut app: App) {
+    app.emoji_picker
+        .open(crate::domain::EmojiPickerSource::Input, None);
+    app.open_overlay(OverlayKind::EmojiPicker);
+    let before = app.scroll.offset;
+    // Mirror the main-loop dispatch: global first, overlay only if unconsumed.
+    if !app.handle_global_key(KeyModifiers::NONE, KeyCode::PageUp) {
+        app.handle_overlay_key(KeyCode::PageUp);
+    }
+    assert_eq!(
+        app.scroll.offset, before,
+        "PageUp must not scroll the chat behind an open overlay"
+    );
+}
+
+#[rstest]
+#[ignore = "A3: overlay-first dispatch not yet implemented (docs/overlay-input-refactor.md)"]
+fn ctrl_p_does_not_clobber_open_overlay(mut app: App) {
+    app.emoji_picker
+        .open(crate::domain::EmojiPickerSource::Input, None);
+    app.open_overlay(OverlayKind::EmojiPicker);
+    app.handle_global_key(KeyModifiers::CONTROL, KeyCode::Char('p'));
+    assert_eq!(
+        app.active_overlay(),
+        Some(OverlayKind::EmojiPicker),
+        "Ctrl-P must not replace an open overlay with the command palette"
+    );
+}
+
+#[rstest]
+#[ignore = "A4: overlay-first dispatch not yet implemented (docs/overlay-input-refactor.md)"]
+fn resize_sidebar_suppressed_while_overlay_open(mut app: App) {
+    app.emoji_picker
+        .open(crate::domain::EmojiPickerSource::Input, None);
+    app.open_overlay(OverlayKind::EmojiPicker);
+    let before = app.sidebar_width;
+    let consumed = app.handle_global_key(KeyModifiers::CONTROL, KeyCode::Left);
+    assert!(
+        !consumed,
+        "Ctrl-Left must not be consumed as a global resize while an overlay is open"
+    );
+    assert_eq!(
+        app.sidebar_width, before,
+        "sidebar must not resize behind an open overlay"
+    );
+}
+
+#[rstest]
+#[ignore = "A5: overlay-first dispatch not yet implemented (docs/overlay-input-refactor.md)"]
+fn sidebar_search_does_not_clobber_open_overlay(mut app: App) {
+    // The Minimal profile binds Ctrl-S -> SidebarSearch globally, so it
+    // exercises the same clobber path as A3 for a different action/profile.
+    app.keybindings = crate::keybindings::minimal_profile();
+    app.emoji_picker
+        .open(crate::domain::EmojiPickerSource::Input, None);
+    app.open_overlay(OverlayKind::EmojiPicker);
+    app.handle_global_key(KeyModifiers::CONTROL, KeyCode::Char('s'));
+    assert_eq!(
+        app.active_overlay(),
+        Some(OverlayKind::EmojiPicker),
+        "Ctrl-S (SidebarSearch) must not clobber an open overlay"
+    );
+}
+
 #[rstest]
 fn autocomplete_esc_closes_overlay(mut app: App) {
     // Regression guard for PR #346: pre-fix, AutocompleteState::clear()
