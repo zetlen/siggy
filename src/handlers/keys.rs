@@ -949,7 +949,13 @@ pub fn handle_overlay_key(app: &mut App, code: KeyCode) -> (bool, Option<SendReq
                 let was_reaction = app.emoji_picker.source == EmojiPickerSource::Reaction;
                 app.emoji_picker.close();
                 if was_reaction {
+                    // Reaction flow: hand back to the reaction picker.
                     app.open_overlay(OverlayKind::ReactionPicker);
+                } else {
+                    // Composer flow: dismiss the overlay. emoji_picker.close()
+                    // only resets EmojiPickerState; without this the overlay
+                    // stays active and keeps swallowing input (Esc appears dead).
+                    app.close_overlay();
                 }
                 (true, None)
             }

@@ -3869,6 +3869,27 @@ fn update_status_does_not_clobber_active_app_overlay(mut app: App) {
 }
 
 #[rstest]
+fn emoji_picker_esc_closes_overlay_input_source(mut app: App) {
+    // Repro: opening the emoji picker from the composer (Input source, e.g.
+    // /emoji or ':') and pressing Esc must actually dismiss the overlay.
+    // emoji_picker.close() only resets EmojiPickerState; the dispatch arm
+    // must also call App::close_overlay() for the Input case.
+    app.emoji_picker
+        .open(crate::domain::EmojiPickerSource::Input, None);
+    app.open_overlay(OverlayKind::EmojiPicker);
+    assert!(app.is_overlay(OverlayKind::EmojiPicker));
+
+    let (handled, req) = app.handle_overlay_key(KeyCode::Esc);
+
+    assert!(handled);
+    assert!(req.is_none());
+    assert!(
+        !app.is_overlay(OverlayKind::EmojiPicker),
+        "Esc should close the emoji picker opened from the composer"
+    );
+}
+
+#[rstest]
 fn autocomplete_esc_closes_overlay(mut app: App) {
     // Regression guard for PR #346: pre-fix, AutocompleteState::clear()
     // no longer touched visibility, so Esc cleared candidates but left
